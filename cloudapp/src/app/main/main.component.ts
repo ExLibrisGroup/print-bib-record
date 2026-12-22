@@ -1,8 +1,9 @@
 import { Component, OnInit } from '@angular/core';
 import { Observable, forkJoin, of } from 'rxjs';
-import { catchError, defaultIfEmpty, finalize, map, switchMap, tap } from 'rxjs/operators';
+import { catchError, defaultIfEmpty, map, switchMap, tap } from 'rxjs/operators';
 import { HttpClient } from '@angular/common/http'; 
-import { CloudAppRestService, CloudAppEventsService, CloudAppSettingsService, CloudAppConfigService, Entity, EntityType } from '@exlibris/exl-cloudapp-angular-lib';
+import { AlertService, CloudAppRestService, CloudAppEventsService, CloudAppSettingsService, CloudAppConfigService, Entity, EntityType } from '@exlibris/exl-cloudapp-angular-lib';
+import { transformXslt } from '../xslt';
 // @ts-ignore
 import { entities as supportedEntities } from '../../../../manifest.json';
 
@@ -85,6 +86,7 @@ export class MainComponent implements OnInit {
     private eventsService: CloudAppEventsService,
     private settingsService: CloudAppSettingsService,
     private configService: CloudAppConfigService,
+    private alertService: AlertService,
     private readonly http: HttpClient) { }
 
   ngOnInit() {
@@ -124,16 +126,8 @@ export class MainComponent implements OnInit {
     err => console.log(err.message));
   }
 
-  xsltOnCollection(bibCollectionXml: any) : string {
-    //console.log("bibCollectionXml:"+bibCollectionXml);
-    //console.log("this.xsl:"+this.xsl);
-    let xmlDoc = (new DOMParser()).parseFromString(bibCollectionXml, 'text/xml');
-    let xslDoc = (new DOMParser()).parseFromString(this.xsl, 'text/xml');
-    let processor = new XSLTProcessor();
-    processor.importStylesheet(xslDoc); // from https://github.com/krtnio/angular-xslt
-    let  output = (new XMLSerializer()).serializeToString(processor.transformToFragment(xmlDoc, document));
-    //console.log("output:"+output);
-    return output;
+  xsltOnCollection(bibCollectionXml: string) : Promise<string> {
+    return transformXslt(bibCollectionXml, this.xsl);
   }
 
   singleRecMarcXml(bibRec: any) : string {
@@ -170,25 +164,36 @@ export class MainComponent implements OnInit {
   }
 
   onPrintPreviewNewTab() {
-    let innerHtml: string = "";
-    let xmlAllBibs: string = "";
+    const win = window.open('','','left=0,top=0,width=552,height=477,toolbar=0,scrollbars=0,status =0');
+    if (!win) {
+      this.alertService.error('Could not open the print preview window.');
+      return;
+    }
     const link = '/bibs?mms_id=' + this.selectedEntities.map(e=>e.id).join(',');
     this.loading = true;
-    this.restService.call(link).pipe(finalize(()=>this.loading = false))
-    .subscribe(bibs => {
-      for (let bib of bibs.bib) {
-        xmlAllBibs = xmlAllBibs + this.singleRecMarcXml(bib);
+    this.restService.call(link).subscribe(async bibs => {
+      try {
+        let xmlAllBibs = "";
+        for (let bib of bibs.bib) {
+          xmlAllBibs += this.singleRecMarcXml(bib);
+        }
+        const innerHtml = await this.xsltOnCollection("<collection>" + xmlAllBibs + "</collection>");
+        const content = "<html><body onload=\"window.print(); \">" + innerHtml + "</body></html>";
+        win.document.write(content);
+        win.document.close();
+      } catch (err) {
+        win.close();
+        console.error('XSLT transformation failed:', err);
+        this.alertService.error('Could not transform the records using the selected XSL.');
+        return;
+      } finally {
+        this.loading = false;
       }
-      innerHtml = this.xsltOnCollection("<collection>" + xmlAllBibs + "</collection>"); 
-  
-      var content = "<html>";
-      content += "<body onload=\"window.print(); \">";
-      content += innerHtml;
-      content += "</body>";
-      content += "</html>";
-      var win = window.open('','','left=0,top=0,width=552,height=477,toolbar=0,scrollbars=0,status =0');
-      win.document.write(content);
-      win.document.close();
+    }, err => {
+      this.loading = false;
+      win.close();
+      console.error('Could not load the records:', err);
+      this.alertService.error('Could not load the records for printing.');
     })
   }
 }

@@ -3,6 +3,7 @@ import { CloudAppSettingsService} from '@exlibris/exl-cloudapp-angular-lib';
 import { CloudAppConfigService} from '@exlibris/exl-cloudapp-angular-lib';
 import { Constants } from '../constants';
 import { HttpClient } from '@angular/common/http'; 
+import { transformXslt } from '../xslt';
 
 
 @Component({
@@ -18,6 +19,7 @@ export class SettingsComponent implements OnInit {
   xslFiles = [];
   formattedRecord: string; 
   sampleMarcxml: string = Constants.SAMPLE_MARCXML;
+  private previewVersion = 0;
 
   constructor ( 
     private configService: CloudAppConfigService,
@@ -57,41 +59,36 @@ export class SettingsComponent implements OnInit {
   }
 
   onSelectXsl(xslFileName: string) {
+    const version = ++this.previewVersion;
     console.log("Selection changed to: "+ xslFileName);
     let xslFilepath: string = 'assets/' + xslFileName;
     if (xslFilepath.endsWith(".xsl")) {
       // One of the OTB files
-      this.http.get(xslFilepath, { responseType: 'application' as 'json'}).subscribe(data => {
+      this.http.get(xslFilepath, { responseType: 'application' as 'json'}).subscribe(async data => {
         console.log("Load: "+ xslFilepath);
-        this.formattedRecord = this.runXsl(this.sampleMarcxml,data.toString());
+        const output = await this.runXsl(this.sampleMarcxml,data.toString());
+        if (version === this.previewVersion) this.formattedRecord = output;
       })
     } else {
       // XSL configured by the Inst admin - load from the config.
-      this.configService.get().subscribe( response => {
+      this.configService.get().subscribe( async response => {
         console.log("Got the config:");        console.log(response);
-        if (response.customXsls)
-          this.formattedRecord = this.runXsl(this.sampleMarcxml,response.customXsls[0].xsl);
+        if (response.customXsls) {
+          const output = await this.runXsl(this.sampleMarcxml,response.customXsls[0].xsl);
+          if (version === this.previewVersion) this.formattedRecord = output;
+        }
       },
       err => console.log(err.message));    
     }
-    this.http.get(xslFilepath, { responseType: 'application' as 'json'}).subscribe(data => {
-        console.log("Load: "+ xslFilepath);
-        this.formattedRecord = this.runXsl(this.sampleMarcxml,data.toString());
-    })
   }
 
-  runXsl(xml: string, xsl: string) : string {
+  async runXsl(xml: string, xsl: string) : Promise<string> {
     try {
-      let xmlDoc = (new DOMParser()).parseFromString(xml, 'text/xml');
-      let xslDoc = (new DOMParser()).parseFromString(xsl, 'text/xml');
-      let processor = new XSLTProcessor();
-      processor.importStylesheet(xslDoc); // from https://github.com/krtnio/angular-xslt
-      let  output = (new XMLSerializer()).serializeToString(processor.transformToFragment(xmlDoc, document));
-      return (output);
+      return await transformXslt(xml, xsl);
     } catch (err) {
-      return (err);
+      console.error('XSLT transformation failed:', err);
+      return String(err);
     }
-    return "";
   }
 
   onSaveBtnClicked(newVal: string) {

@@ -2,6 +2,7 @@ import { Component, OnInit } from '@angular/core';
 import { CloudAppConfigService} from '@exlibris/exl-cloudapp-angular-lib';
 import { HttpClient } from '@angular/common/http'; 
 import { Constants } from '../constants';
+import { transformXslt } from '../xslt';
 
 @Component({
   selector: 'app-config',
@@ -17,6 +18,7 @@ export class ConfigComponent implements OnInit {
   sampleMarcxml: string = "";
   formattedRecord: string; 
   saving: boolean = false;
+  private previewVersion = 0;
 
   constructor ( 
     private configService: CloudAppConfigService, 
@@ -83,16 +85,14 @@ export class ConfigComponent implements OnInit {
     })
   }
 
-  runXsl() {
+  async runXsl() {
+    const version = ++this.previewVersion;
     try {
-        let xmlDoc = (new DOMParser()).parseFromString(this.sampleMarcxml, 'text/xml');
-        let xslDoc = (new DOMParser()).parseFromString(this.lib_xsl_val_0, 'text/xml');
-        let processor = new XSLTProcessor();
-        processor.importStylesheet(xslDoc); // from https://github.com/krtnio/angular-xslt
-        let  output = (new XMLSerializer()).serializeToString(processor.transformToFragment(xmlDoc, document));
-        this.formattedRecord = output; 
+        const output = await transformXslt(this.sampleMarcxml, this.lib_xsl_val_0);
+        if (version === this.previewVersion) this.formattedRecord = output;
     } catch (err) {
-        this.formattedRecord = err;
+        console.error('XSLT transformation failed:', err);
+        if (version === this.previewVersion) this.formattedRecord = String(err);
     }
   }
 
